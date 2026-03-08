@@ -306,13 +306,26 @@ func (h *Handler) handleGetBounty(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// handleListBounties returns the bounty for a specific repo+issue (if it exists).
+// handleListBounties returns all bounties when called with no query params,
+// or a single bounty for a specific repo+issue when repoId and issueNumber are provided.
 func (h *Handler) handleListBounties(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repoID := q.Get("repoId")
 	issueStr := q.Get("issueNumber")
+
+	// No params → return all bounties
+	if repoID == "" && issueStr == "" {
+		bounties := h.store.ListBounties()
+		if bounties == nil {
+			bounties = []*store.Bounty{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"bounties": bounties})
+		return
+	}
+
+	// Specific lookup by repo+issue
 	if repoID == "" || issueStr == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "repoId and issueNumber query params required"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provide both repoId and issueNumber, or neither"})
 		return
 	}
 	issueNumber, err := strconv.Atoi(issueStr)

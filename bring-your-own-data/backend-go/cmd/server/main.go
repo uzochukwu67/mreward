@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
 	"mergereward-backend/internal/api"
 	"mergereward-backend/internal/db"
 	"mergereward-backend/internal/store"
@@ -16,6 +17,8 @@ import (
 )
 
 func main() {
+	// Load .env file if exists (silent fail if missing - allows env var override)
+	_ = godotenv.Load()
 	addr := envOr("ADDR", ":8080")
 
 	// ── Store ─────────────────────────────────────────────────────────────────

@@ -326,6 +326,23 @@ func (p *Postgres) RecordPayout(bountyID string, pay store.Payout) error {
 	return tx.Commit()
 }
 
+func (p *Postgres) ListBounties() []*store.Bounty {
+	rows, err := p.db.Query(bountySelectSQL + ` ORDER BY b.created_at DESC`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []*store.Bounty
+	for rows.Next() {
+		b, err := scanBountyRow(rows)
+		if err != nil {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 func (p *Postgres) PendingPayouts() []*store.Bounty {
 	rows, err := p.db.Query(
 		bountySelectSQL + `

@@ -14,6 +14,9 @@ import (
 
 type internalPayoutRequest struct {
 	BountyID string `json:"bountyId"`
+	// TxHash is the on-chain transaction hash produced by the CRE workflow's
+	// WriteReport call. Provided only in on-chain mode; empty in Stripe mode.
+	TxHash string `json:"txHash,omitempty"`
 }
 
 type internalPayoutResponse struct {
@@ -68,21 +71,44 @@ func (h *Handler) handleInternalPayout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── On-chain path (Stripe not configured) ────────────────────────────────
-	// The actual payout is executed by the CRE KeystoneForwarder calling
-	// MergeReward.releaseBounty() on the smart contract — NOT by this endpoint.
-	// Funds accumulate in developerBalances[developer] inside the contract until
-	// the developer calls withdraw().
+	// The CRE workflow calls MergeReward.onReport() via the KeystoneForwarder,
+	// which credits developerBalances[developer] in the contract. After the
+	// EVM write succeeds, the workflow calls this endpoint with the tx hash so
+	// the DB is updated and the WebSocket event fires.
 	//
-	// Recording a payout here without evidence of the on-chain release would
-	// produce a "paid" DB record for a bounty that still holds its ETH.
-	// Instead we return onchain_release_required so the CRE workflow knows it
-	// must execute the EVM write. The frontend then calls
-	// POST /bounties/{id}/confirm-released after detecting the DeveloperFunded
-	// or BountyReleased contract event.
+	// If called without a txHash (legacy/fallback), return onchain_release_required
+	// to signal that the EVM write must happen first.
 	if !payments.ConnectEnabled() {
-		writeJSON(w, http.StatusAccepted, internalPayoutResponse{
-			Status:      "onchain_release_required",
-			PaymentMode: "onchain",
+		if req.TxHash == "" {
+			writeJSON(w, http.StatusAccepted, internalPayoutResponse{
+				Status:      "onchain_release_required",
+				PaymentMode: "onchain",
+			})
+			return
+		}
+
+		// EVM write confirmed — record payout and mark bounty paid.
+		if err := h.store.RecordPayout(b.ID, store.Payout{
+			StripeTransferID: req.TxHash, // field reused to store the on-chain tx hash
+			CreatedAt:        time.Now().UTC(),
+		}); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to record payout: " + err.Error()})
+			return
+		}
+
+		h.hub.Broadcast(ws.Event{Type: "bounty.paid", Data: map[string]any{
+			"bountyId":    b.ID,
+			"txHash":      req.TxHash,
+			"developer":   b.MergedPR.Author,
+			"amountCents": b.AmountCents,
+			"currency":    b.Currency,
+			"paymentMode": "onchain",
+		}})
+
+		writeJSON(w, http.StatusOK, internalPayoutResponse{
+			Status:           "paid",
+			StripeTransferID: req.TxHash,
+			PaymentMode:      "onchain",
 		})
 		return
 	}

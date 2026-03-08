@@ -1,0 +1,132 @@
+.gigs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-5);
+}
+
+.gigCard {
+  background: var(--color-neutral-1);
+  border-radius: var(--radius-3);
+  padding: var(--space-6);
+  box-shadow: var(--shadow-1);
+  transition: all 200ms var(--ease);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.gigCard:hover {
+  box-shadow: var(--shadow-3);
+  transform: translateY(-4px);
+}
+
+.gigHeader {
+  margin-bottom: var(--space-4);
+}
+
+.gigTitle {
+  font: var(--font-body);
+  font-weight: 600;
+  font-size: var(--font-size-3);
+  color: var(--color-neutral-12);
+  margin-bottom: var(--space-3);
+  line-height: 1.4;
+}
+
+.gigRepo {
+  font: var(--font-caption);
+  font-size: var(--font-size-1);
+  color: var(--color-neutral-11);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gigRepoIcon {
+  width: 16px;
+  height: 16px;
+}
+
+.gigDescription {
+  font: var(--font-body);
+  color: var(--color-neutral-11);
+  line-height: 1.6;
+  margin-bottom: var(--space-4);
+  flex: 1;
+}
+
+.gigTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.gigTag {
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-neutral-3);
+  color: var(--color-neutral-11);
+  border-radius: var(--radius-2);
+  font: var(--font-caption);
+  font-size: var(--font-size-0);
+}
+
+.gigFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-neutral-6);
+  margin-top: auto;
+}
+
+.gigBounty {
+  font: var(--font-heading);
+  font-size: var(--font-size-4);
+  color: var(--color-success-11);
+}
+
+.difficultyBadge {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-2);
+  font: var(--font-caption);
+  font-size: var(--font-size-0);
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.difficultyEasy {
+  background: var(--color-success-3);
+  color: var(--color-success-11);
+}
+
+.difficultyMedium {
+  background: var(--color-warning-3);
+  color: var(--color-warning-11);
+}
+
+.difficultyHard {
+  background: var(--color-error-3);
+  color: var(--color-error-11);
+}
+
+.gigDeadline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--font-caption);
+  font-size: var(--font-size-1);
+  color: var(--color-warning-11);
+  margin-top: var(--space-3);
+}
+
+.gigDeadlineIcon {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 480px) {
+  .gigs {
+    grid-template-columns: 1fr;
+  }
+}

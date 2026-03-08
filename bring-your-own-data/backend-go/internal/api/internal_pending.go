@@ -13,6 +13,12 @@ type pendingPayoutEvent struct {
 	IssueNumber     int    `json:"issueNumber"`
 	PRNumber        int    `json:"prNumber"`
 	DeveloperGitHub string `json:"developerGitHub"`
+	// DeveloperWallet is the EVM wallet address the developer registered via
+	// PATCH /developers/me/wallet. Required for on-chain payout via releaseBounty().
+	DeveloperWallet string `json:"developerWallet"`
+	// PaymentMode is "stripe" or "onchain". The CRE workflow uses this to decide
+	// whether to execute an EVM write or just call /internal/payout for Stripe transfer.
+	PaymentMode string `json:"paymentMode"`
 }
 
 type pendingPayoutsResponse struct {
@@ -42,18 +48,27 @@ func (h *Handler) handleInternalPendingPayouts(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	mode := paymentMode()
 	events := h.store.PendingPayouts()
 	out := make([]pendingPayoutEvent, 0, len(events))
 	for _, b := range events {
 		if b.MergedPR == nil || b.ClaimerGitHubLogin == "" {
 			continue
 		}
+
+		wallet := ""
+		if dev, ok := h.store.GetDeveloper(b.ClaimerGitHubLogin); ok {
+			wallet = dev.WalletAddress
+		}
+
 		out = append(out, pendingPayoutEvent{
 			BountyID:        b.ID,
 			RepoID:          b.MergedPR.RepoID,
 			IssueNumber:     b.IssueNumber,
 			PRNumber:        b.MergedPR.PRNumber,
 			DeveloperGitHub: b.ClaimerGitHubLogin,
+			DeveloperWallet: wallet,
+			PaymentMode:     mode,
 		})
 	}
 

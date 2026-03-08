@@ -2,29 +2,33 @@ package main
 
 // MergeReward CRE Workflow
 //
-// Trigger: CRE HTTP trigger — the MergeReward backend POSTs a merge event
-// to the CRE_TRIGGER_URL when a GitHub PR is merged and a bounty matches.
+// Trigger: Cron trigger — polls the backend for pending merge events.
 //
 // Each DON node independently:
-//   1. Calls the GitHub REST API to verify the PR is truly merged
-//      (Confidential HTTP — GITHUB_TOKEN secret never leaves the TEE)
-//   2. Reaches consensus on the verification result across all nodes
-//   3. Calls the backend's /internal/payout endpoint to release the Stripe transfer
+//   1. Calls the backend to get pending merge events
 //      (Confidential HTTP — BACKEND_TOKEN secret never leaves the TEE)
+//   2. For each event, calls the GitHub REST API to verify the PR is truly merged
+//      (Confidential HTTP — GITHUB_TOKEN secret never leaves the TEE)
+//   3. Reaches consensus on the verification result across all nodes
+//   4a. [on-chain mode] ABI-encodes (bountyId, developerWallet) and submits a signed
+//       CRE report via KeystoneForwarder → MergeReward.onReport() releases the ETH
+//   4b. Notifies the backend's /internal/payout endpoint (records payout, fires WS event)
+//       (Confidential HTTP — BACKEND_TOKEN never leaves the TEE)
 //
-// Because step 3 uses Stripe idempotency keys (keyed on bountyId), multiple
-// DON nodes calling /internal/payout is safe — only one transfer goes through.
-//
-// Production extension: replace step 3 with an EVM write to
-// MergeReward.releaseBounty(bountyId, developerAddress) via the
-// Chainlink KeystoneForwarder for a fully on-chain payout path.
+// Idempotency: the backend's /internal/payout checks for existing payouts, so
+// concurrent DON node calls are safe — only one payout record is written.
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 
-	crehttp "github.com/smartcontractkit/cre-sdk-go/capabilities/networking/http"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/smartcontractkit/cre-sdk-go/capabilities/blockchain/evm"
+	"github.com/smartcontractkit/cre-sdk-go/capabilities/networking/http"
 	"github.com/smartcontractkit/cre-sdk-go/capabilities/scheduler/cron"
 	"github.com/smartcontractkit/cre-sdk-go/cre"
 )
@@ -34,16 +38,24 @@ import (
 // Config is loaded from config.json and injected into every workflow execution.
 type Config struct {
 	// Schedule controls how often the cron-based fallback polls for pending payouts.
-	// Use a short interval (e.g. "*/1 * * * *") for demos; in production this
-	// workflow is driven by the CRE HTTP trigger instead.
 	Schedule string `json:"schedule"`
 
-	// BackendURL is the base URL of the MergeReward backend, e.g.
-	// "https://api.mergereward.example.com"
+	// BackendURL is the base URL of the MergeReward backend.
 	BackendURL string `json:"backendURL"`
 
 	// GitHubAPIURL is the GitHub REST API base, usually "https://api.github.com"
 	GitHubAPIURL string `json:"githubAPIURL"`
+
+	// MergeRewardAddress is the deployed MergeReward contract address (0x-prefixed).
+	// Required when paymentMode == "onchain".
+	MergeRewardAddress string `json:"mergeRewardAddress"`
+
+	// ChainName is the CRE chain selector name, e.g. "ethereum-testnet-sepolia".
+	// Required when paymentMode == "onchain".
+	ChainName string `json:"chainName"`
+
+	// GasLimit for the releaseBounty EVM write transaction.
+	GasLimit uint64 `json:"gasLimit"`
 }
 
 // ─── Domain types ─────────────────────────────────────────────────────────────
@@ -51,15 +63,27 @@ type Config struct {
 // MergeEvent mirrors the payload sent by the backend when a PR is merged.
 type MergeEvent struct {
 	BountyID        string `json:"bountyId"`
-	RepoID          string `json:"repoId"`       // "owner/repo"
+	RepoID          string `json:"repoId"` // "owner/repo"
 	IssueNumber     int    `json:"issueNumber"`
 	PRNumber        int    `json:"prNumber"`
 	DeveloperGitHub string `json:"developerGitHub"`
+	// DeveloperWallet is the EVM address registered by the developer.
+	// Required in on-chain mode; empty means the workflow skips EVM write and warns.
+	DeveloperWallet string `json:"developerWallet"`
+	// PaymentMode is "stripe" or "onchain".
+	// Determines whether the workflow executes an EVM write.
+	PaymentMode string `json:"paymentMode"`
 }
 
-// PendingPayoutsResponse is returned by GET /internal/pending-payouts.
+// PendingPayoutsResponse uses JSON strings instead of structs to bypass
+// CRE's consensus limitations on complex types.
 type PendingPayoutsResponse struct {
-	Events []MergeEvent `json:"events"`
+	Event1 string `consensus_aggregation:"identical" json:"event1,omitempty"`
+	Event2 string `consensus_aggregation:"identical" json:"event2,omitempty"`
+	Event3 string `consensus_aggregation:"identical" json:"event3,omitempty"`
+	Event4 string `consensus_aggregation:"identical" json:"event4,omitempty"`
+	Event5 string `consensus_aggregation:"identical" json:"event5,omitempty"`
+	Count  int    `consensus_aggregation:"median" json:"count"`
 }
 
 // GitHubPR is the minimal subset of a GitHub Pull Request API response we need.
@@ -87,8 +111,7 @@ type VerifyResult struct {
 // ─── Workflow registration ────────────────────────────────────────────────────
 
 // InitWorkflow registers the MergeReward workflow handlers.
-// The cron trigger here is used as the demo mechanism; in production the
-// CRE platform routes the HTTP trigger payload directly to onMergeTrigger.
+// Uses cron trigger for polling pending events.
 func InitWorkflow(config *Config, logger *slog.Logger, secretsProvider cre.SecretsProvider) (cre.Workflow[*Config], error) {
 	cronCfg := &cron.Config{Schedule: config.Schedule}
 
@@ -101,7 +124,7 @@ func InitWorkflow(config *Config, logger *slog.Logger, secretsProvider cre.Secre
 	return workflow, nil
 }
 
-// ─── Cron handler (demo / fallback) ──────────────────────────────────────────
+// ─── Cron handler ────────────────────────────────────────────────────────────
 
 // onCronTick fires on the configured schedule, fetches all pending merge events
 // from the backend, and processes each one through the verify → payout pipeline.
@@ -127,7 +150,7 @@ func onCronTick(config *Config, runtime cre.Runtime, _ *cron.Payload) (string, e
 	return fmt.Sprintf("processed %d/%d events", processed, len(pending)), nil
 }
 
-// ─── Core pipeline ────────────────────────────────────────────────────────────
+// ─── Core pipeline ─────────────────────────────────────────────────────────--
 
 // processEvent runs the full verify → payout pipeline for a single merge event.
 func processEvent(config *Config, runtime cre.Runtime, evt MergeEvent) error {
@@ -135,12 +158,12 @@ func processEvent(config *Config, runtime cre.Runtime, evt MergeEvent) error {
 	logger.Info("processing event", "bountyId", evt.BountyID, "repo", evt.RepoID, "pr", evt.PRNumber)
 
 	// Step 1 — Confidential HTTP: each DON node independently verifies the
-	// PR via the GitHub REST API.  The GITHUB_TOKEN secret is encrypted per
+	// PR via the GitHub REST API. The GITHUB_TOKEN secret is encrypted per
 	// node in the TEE and is never visible on-chain or to other nodes.
-	verifyResult, err := crehttp.SendRequest(
+	verifyResult, err := http.SendRequest(
 		config,
 		runtime,
-		&crehttp.Client{},
+		&http.Client{},
 		verifyPRMerge(evt),
 		cre.ConsensusAggregationFromTags[*VerifyResult](),
 	).Await()
@@ -159,11 +182,30 @@ func processEvent(config *Config, runtime cre.Runtime, evt MergeEvent) error {
 
 	logger.Info("consensus: PR verified as merged", "bountyId", evt.BountyID)
 
-	// Step 2 — Confidential HTTP: trigger the Stripe transfer via the backend.
-	// The BACKEND_TOKEN is stored in the TEE and never exposed to the outside.
-	// The backend uses Stripe idempotency keys so concurrent DON node calls
-	// are safe — only one transfer will be executed.
-	if err := triggerPayout(config, runtime, evt.BountyID); err != nil {
+	// Step 2 — On-chain mode: write to MergeReward contract via KeystoneForwarder.
+	// Each DON node submits its signed share; the forwarder executes once consensus
+	// is reached and calls MergeReward.onReport(), crediting the developer's balance.
+	var txHash string
+	if evt.PaymentMode == "onchain" {
+		if config.MergeRewardAddress == "" || config.ChainName == "" {
+			return fmt.Errorf("onchain mode requires mergeRewardAddress and chainName in config")
+		}
+		if evt.DeveloperWallet == "" {
+			logger.Warn("skipping on-chain release — developer has no registered wallet", "bountyId", evt.BountyID)
+			return nil
+		}
+
+		hash, err := releaseOnChain(config, runtime, evt)
+		if err != nil {
+			return fmt.Errorf("on-chain release failed: %w", err)
+		}
+		txHash = hash
+		logger.Info("on-chain release succeeded", "bountyId", evt.BountyID, "txHash", txHash)
+	}
+
+	// Step 3 — Confidential HTTP: notify backend to record payout (Stripe transfer
+	// happens here too). Passes txHash so the backend can mark the bounty as paid.
+	if err := triggerPayout(config, runtime, evt.BountyID, txHash); err != nil {
 		return fmt.Errorf("payout trigger failed: %w", err)
 	}
 
@@ -171,34 +213,55 @@ func processEvent(config *Config, runtime cre.Runtime, evt MergeEvent) error {
 	return nil
 }
 
-// ─── HTTP helpers ─────────────────────────────────────────────────────────────
+// ─── HTTP helpers ───────────────────────────────────────────────────────────
 
 // fetchPendingEvents calls GET /internal/pending-payouts on the backend to
 // retrieve merge events that have been recorded but not yet paid out.
 func fetchPendingEvents(config *Config, runtime cre.Runtime) ([]MergeEvent, error) {
-	result, err := crehttp.SendRequest(
+	result, err := http.SendRequest(
 		config,
 		runtime,
-		&crehttp.Client{},
+		&http.Client{},
 		fetchPendingFn,
 		cre.ConsensusAggregationFromTags[*PendingPayoutsResponse](),
 	).Await()
 	if err != nil {
 		return nil, err
 	}
-	return result.Events, nil
+
+	// Convert from flat string structure to slice
+	var events []MergeEvent
+	for i := 1; i <= 5; i++ {
+		var evtStr string
+		switch i {
+		case 1:
+			evtStr = result.Event1
+		case 2:
+			evtStr = result.Event2
+		case 3:
+			evtStr = result.Event3
+		case 4:
+			evtStr = result.Event4
+		case 5:
+			evtStr = result.Event5
+		}
+		if evtStr != "" {
+			var evt MergeEvent
+			if err := json.Unmarshal([]byte(evtStr), &evt); err == nil {
+				events = append(events, evt)
+			}
+		}
+	}
+
+	return events, nil
 }
 
 // fetchPendingFn is the per-node function that fetches pending events from the
 // backend. The BACKEND_TOKEN is used as a bearer token.
-func fetchPendingFn(config *Config, logger *slog.Logger, req *crehttp.SendRequester) (*PendingPayoutsResponse, error) {
-	resp, err := req.SendRequest(&crehttp.Request{
+func fetchPendingFn(config *Config, logger *slog.Logger, req *http.SendRequester) (*PendingPayoutsResponse, error) {
+	resp, err := req.SendRequest(&http.Request{
 		Method: "GET",
 		Url:    config.BackendURL + "/internal/pending-payouts",
-		// NOTE: Authorization header uses BACKEND_TOKEN injected by the CRE
-		// secrets mechanism.  In the actual TEE runtime the secrets provider
-		// populates this automatically; the header key is declared here for
-		// clarity.
 		Headers: map[string]string{
 			"Authorization": "Bearer {{secret:BACKEND_TOKEN}}",
 		},
@@ -207,33 +270,55 @@ func fetchPendingFn(config *Config, logger *slog.Logger, req *crehttp.SendReques
 		return nil, fmt.Errorf("fetch pending payouts: %w", err)
 	}
 
-	var out PendingPayoutsResponse
-	if err := json.Unmarshal(resp.Body, &out); err != nil {
+	// First parse as slice
+	var raw struct {
+		Events []MergeEvent `json:"events"`
+	}
+	if err := json.Unmarshal(resp.Body, &raw); err != nil {
 		return nil, fmt.Errorf("unmarshal pending payouts: %w", err)
 	}
 
-	logger.Info("pending payouts response", "count", len(out.Events))
-	return &out, nil
+	// Convert to flat string structure
+	out := &PendingPayoutsResponse{Count: len(raw.Events)}
+	for i, evt := range raw.Events {
+		evtBytes, _ := json.Marshal(evt)
+		evtStr := string(evtBytes)
+		switch i {
+		case 0:
+			out.Event1 = evtStr
+		case 1:
+			out.Event2 = evtStr
+		case 2:
+			out.Event3 = evtStr
+		case 3:
+			out.Event4 = evtStr
+		case 4:
+			out.Event5 = evtStr
+		}
+	}
+
+	logger.Info("pending payouts response", "count", out.Count)
+	return out, nil
 }
 
 // verifyPRMerge returns a per-node function that calls the GitHub REST API to
 // confirm the PR was merged and that the PR author matches the expected claimer.
 //
 // This is the critical Confidential HTTP step: the GITHUB_TOKEN is encrypted
-// inside the TEE and never leaves it.  Multiple independent nodes each make
+// inside the TEE and never leaves it. Multiple independent nodes each make
 // this call, and CRE consensus ensures all agree before proceeding.
-func verifyPRMerge(evt MergeEvent) func(*Config, *slog.Logger, *crehttp.SendRequester) (*VerifyResult, error) {
-	return func(config *Config, logger *slog.Logger, req *crehttp.SendRequester) (*VerifyResult, error) {
+func verifyPRMerge(evt MergeEvent) func(*Config, *slog.Logger, *http.SendRequester) (*VerifyResult, error) {
+	return func(config *Config, logger *slog.Logger, req *http.SendRequester) (*VerifyResult, error) {
 		// GitHub GET /repos/{owner}/{repo}/pulls/{pull_number}
 		url := fmt.Sprintf("%s/repos/%s/pulls/%d", config.GitHubAPIURL, evt.RepoID, evt.PRNumber)
 
-		resp, err := req.SendRequest(&crehttp.Request{
+		resp, err := req.SendRequest(&http.Request{
 			Method: "GET",
 			Url:    url,
 			Headers: map[string]string{
 				// GITHUB_TOKEN is a CRE secret — injected per-node in the TEE.
-				"Authorization": "Bearer {{secret:GITHUB_TOKEN}}",
-				"Accept":        "application/vnd.github+json",
+				"Authorization":        "Bearer {{secret:GITHUB_TOKEN}}",
+				"Accept":               "application/vnd.github+json",
 				"X-GitHub-Api-Version": "2022-11-28",
 			},
 		}).Await()
@@ -258,20 +343,25 @@ func verifyPRMerge(evt MergeEvent) func(*Config, *slog.Logger, *crehttp.SendRequ
 
 // triggerPayout calls POST /internal/payout on the backend.
 // The BACKEND_TOKEN is a CRE secret, keeping the API key confidential.
-// The backend uses Stripe idempotency to ensure exactly-once payment
+// The backend uses idempotency to ensure exactly-once payment
 // even if multiple DON nodes invoke this endpoint concurrently.
-func triggerPayout(config *Config, runtime cre.Runtime, bountyID string) error {
-	body, err := json.Marshal(map[string]string{"bountyId": bountyID})
+// txHash is the on-chain transaction hash from WriteReport (empty in Stripe mode).
+func triggerPayout(config *Config, runtime cre.Runtime, bountyID, txHash string) error {
+	payload := map[string]string{"bountyId": bountyID}
+	if txHash != "" {
+		payload["txHash"] = txHash
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 
-	_, err = crehttp.SendRequest(
+	_, err = http.SendRequest(
 		config,
 		runtime,
-		&crehttp.Client{},
-		func(config *Config, logger *slog.Logger, req *crehttp.SendRequester) (*struct{}, error) {
-			resp, err := req.SendRequest(&crehttp.Request{
+		&http.Client{},
+		func(config *Config, logger *slog.Logger, req *http.SendRequester) (*struct{}, error) {
+			resp, err := req.SendRequest(&http.Request{
 				Method: "POST",
 				Url:    config.BackendURL + "/internal/payout",
 				Headers: map[string]string{
@@ -290,4 +380,111 @@ func triggerPayout(config *Config, runtime cre.Runtime, bountyID string) error {
 	).Await()
 
 	return err
+}
+
+// ─── On-chain release ────────────────────────────────────────────────────────
+
+// releaseOnChain ABI-encodes the bountyId + developerWallet, generates a signed
+// CRE report, and submits it to the MergeReward contract via the KeystoneForwarder.
+// The forwarder calls MergeReward.onReport() which credits developerBalances[developer].
+func releaseOnChain(config *Config, runtime cre.Runtime, evt MergeEvent) (string, error) {
+	logger := runtime.Logger()
+
+	// Compute the on-chain bountyId: keccak256(abi.encodePacked(repoId, issueNumber))
+	// This mirrors the Solidity: keccak256(abi.encodePacked(repoId, issueNumber))
+	contractBountyID := computeContractBountyID(evt.RepoID, evt.IssueNumber)
+
+	developer := common.HexToAddress(evt.DeveloperWallet)
+	logger.Info("preparing on-chain release",
+		"bountyId", fmt.Sprintf("0x%x", contractBountyID),
+		"developer", developer.Hex(),
+	)
+
+	// ABI-encode (bytes32 bountyId, address developer) — decoded by MergeReward.onReport()
+	encodedPayload, err := encodeReleaseBountyPayload(contractBountyID, developer)
+	if err != nil {
+		return "", fmt.Errorf("abi encode failed: %w", err)
+	}
+
+	chainSelector, err := evm.ChainSelectorFromName(config.ChainName)
+	if err != nil {
+		return "", fmt.Errorf("unknown chain %q: %w", config.ChainName, err)
+	}
+	evmClient := &evm.Client{ChainSelector: chainSelector}
+
+	// Generate a signed CRE report — DON nodes reach consensus on the payload
+	// before the KeystoneForwarder executes the on-chain call.
+	report, err := runtime.GenerateReport(&cre.ReportRequest{
+		EncodedPayload: encodedPayload,
+		EncoderName:    "evm",
+		SigningAlgo:    "ecdsa",
+		HashingAlgo:    "keccak256",
+	}).Await()
+	if err != nil {
+		return "", fmt.Errorf("generate report failed: %w", err)
+	}
+
+	// Submit the report to MergeReward.onReport() via KeystoneForwarder.
+	resp, err := evmClient.WriteReport(runtime, &evm.WriteCreReportRequest{
+		Receiver:  common.HexToAddress(config.MergeRewardAddress).Bytes(),
+		Report:    report,
+		GasConfig: &evm.GasConfig{GasLimit: config.GasLimit},
+	}).Await()
+	if err != nil {
+		return "", fmt.Errorf("WriteReport failed: %w", err)
+	}
+	if resp.TxStatus != evm.TxStatus_TX_STATUS_SUCCESS {
+		errMsg := "unknown error"
+		if resp.ErrorMessage != nil {
+			errMsg = *resp.ErrorMessage
+		}
+		return "", fmt.Errorf("EVM transaction failed (%v): %s", resp.TxStatus, errMsg)
+	}
+	if resp.ReceiverContractExecutionStatus != nil &&
+		*resp.ReceiverContractExecutionStatus != evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS {
+		return "", fmt.Errorf("MergeReward.onReport() reverted — bounty may already be settled")
+	}
+
+	txHash := common.BytesToHash(resp.TxHash).Hex()
+	logger.Info("releaseBounty EVM write succeeded", "txHash", txHash)
+	return txHash, nil
+}
+
+// computeContractBountyID mirrors the Solidity:
+//
+//	keccak256(abi.encodePacked(repoId, issueNumber))
+//
+// abi.encodePacked(string) = raw UTF-8 bytes (no length prefix)
+// abi.encodePacked(uint256) = 32-byte big-endian
+func computeContractBountyID(repoID string, issueNumber int) [32]byte {
+	issueBytes := make([]byte, 32)
+	binary.BigEndian.PutUint64(issueBytes[24:], uint64(issueNumber))
+
+	packed := append([]byte(repoID), issueBytes...)
+	hash := crypto.Keccak256(packed)
+
+	var result [32]byte
+	copy(result[:], hash)
+	return result
+}
+
+// encodeReleaseBountyPayload ABI-encodes (bytes32, address) so that Solidity's
+//
+//	abi.decode(rawReport, (bytes32, address))
+//
+// in MergeReward.onReport() can correctly unpack bountyId and developer.
+func encodeReleaseBountyPayload(bountyID [32]byte, developer common.Address) ([]byte, error) {
+	bytes32Type, err := abi.NewType("bytes32", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	addressType, err := abi.NewType("address", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	args := abi.Arguments{
+		{Name: "bountyId", Type: bytes32Type},
+		{Name: "developer", Type: addressType},
+	}
+	return args.Pack(bountyID, developer)
 }

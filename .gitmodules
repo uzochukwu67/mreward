@@ -1,0 +1,3 @@
+[submodule "bring-your-own-data/contracts/lib/forge-std"]
+	path = bring-your-own-data/contracts/lib/forge-std
+	url = https://github.com/foundry-rs/forge-std

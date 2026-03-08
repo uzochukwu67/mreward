@@ -66,8 +66,8 @@ func (h *Handler) handleAuthGitHubCallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Redirect to the frontend; override with FRONTEND_URL env if set.
-	redirectTo := envOr("FRONTEND_URL", "/auth/me")
+	// Redirect to the frontend dashboard after successful authentication.
+	redirectTo := envOr("FRONTEND_URL", "http://localhost:5173") + "/dashboard"
 	http.Redirect(w, r, redirectTo, http.StatusFound)
 }
 

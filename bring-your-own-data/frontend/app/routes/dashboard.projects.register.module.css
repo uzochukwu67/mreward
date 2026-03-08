@@ -1,0 +1,124 @@
+.container {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: var(--space-6);
+}
+
+.card {
+  background: var(--color-neutral-1);
+  border: 1px solid var(--color-neutral-6);
+  border-radius: var(--radius-3);
+  padding: var(--space-7);
+}
+
+.intro {
+  text-align: center;
+  margin-bottom: var(--space-7);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-neutral-5);
+}
+
+.introIcon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto var(--space-4);
+  color: var(--color-accent-9);
+}
+
+.introTitle {
+  font-size: var(--font-size-6);
+  font-weight: 600;
+  color: var(--color-neutral-12);
+  margin-bottom: var(--space-2);
+}
+
+.introDescription {
+  font-size: var(--font-size-3);
+  color: var(--color-neutral-11);
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.connectButton {
+  width: 100%;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  font-size: var(--font-size-4);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-6) 0;
+}
+
+.dividerLine {
+  flex: 1;
+  height: 1px;
+  background: var(--color-neutral-5);
+}
+
+.dividerText {
+  color: var(--color-neutral-10);
+  font-size: var(--font-size-2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.formActions {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-neutral-5);
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+}
+
+.feature {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-accent-2);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--color-accent-6);
+}
+
+.featureIcon {
+  width: 20px;
+  height: 20px;
+  color: var(--color-accent-10);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.featureContent {
+  flex: 1;
+}
+
+.featureTitle {
+  font-size: var(--font-size-2);
+  font-weight: 600;
+  color: var(--color-neutral-12);
+  margin-bottom: var(--space-1);
+}
+
+.featureDescription {
+  font-size: var(--font-size-1);
+  color: var(--color-neutral-11);
+  line-height: 1.4;
+}

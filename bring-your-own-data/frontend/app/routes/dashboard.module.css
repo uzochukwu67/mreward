@@ -1,0 +1,189 @@
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-5);
+}
+
+.statCard {
+  background: var(--color-neutral-1);
+  border-radius: var(--radius-3);
+  padding: var(--space-6);
+  box-shadow: var(--shadow-1);
+  transition: all 200ms var(--ease);
+}
+
+.statCard:hover {
+  box-shadow: var(--shadow-2);
+  transform: translateY(-2px);
+}
+
+.statHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.statLabel {
+  font: var(--font-body);
+  color: var(--color-neutral-11);
+  font-size: var(--font-size-1);
+}
+
+.statIcon {
+  width: 20px;
+  height: 20px;
+  color: var(--color-accent-9);
+}
+
+.statValue {
+  font: var(--font-heading);
+  font-size: var(--font-size-6);
+  color: var(--color-neutral-12);
+  margin-bottom: var(--space-2);
+}
+
+.statChange {
+  font: var(--font-caption);
+  font-size: var(--font-size-0);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.statChangePositive {
+  color: var(--color-success-11);
+}
+
+.statChangeIcon {
+  width: 14px;
+  height: 14px;
+}
+
+.section {
+  background: var(--color-neutral-1);
+  border-radius: var(--radius-3);
+  padding: var(--space-6);
+  box-shadow: var(--shadow-1);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-5);
+}
+
+.sectionTitle {
+  font: var(--font-heading);
+  font-size: var(--font-size-4);
+  color: var(--color-neutral-12);
+}
+
+.activityList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.activityItem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-2);
+  transition: background 150ms var(--ease);
+}
+
+.activityItem:hover {
+  background: var(--color-neutral-2);
+}
+
+.activityIconWrapper {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-accent-3);
+  flex-shrink: 0;
+}
+
+.activityIcon {
+  width: 20px;
+  height: 20px;
+  color: var(--color-accent-11);
+}
+
+.activityContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.activityTitle {
+  font: var(--font-body);
+  font-weight: 500;
+  color: var(--color-neutral-12);
+  margin-bottom: var(--space-1);
+}
+
+.activityDescription {
+  font: var(--font-caption);
+  font-size: var(--font-size-1);
+  color: var(--color-neutral-11);
+  margin-bottom: var(--space-2);
+}
+
+.activityMeta {
+  font: var(--font-caption);
+  font-size: var(--font-size-0);
+  color: var(--color-neutral-10);
+}
+
+.activityAmount {
+  font: var(--font-body);
+  font-weight: 600;
+  color: var(--color-success-11);
+  white-space: nowrap;
+}
+
+.emptyState {
+  text-align: center;
+  padding: var(--space-8);
+  color: var(--color-neutral-10);
+}
+
+.emptyStateIcon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto var(--space-4);
+  color: var(--color-neutral-8);
+}
+
+.emptyStateText {
+  font: var(--font-body);
+  margin-bottom: var(--space-4);
+}
+
+@media (max-width: 480px) {
+  .statsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .statValue {
+    font-size: var(--font-size-5);
+  }
+
+  .sectionHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+}

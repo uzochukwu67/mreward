@@ -7,7 +7,7 @@ pragma solidity 0.8.26;
  * Flow:
  *  1. Maintainer calls `createBounty(repoId, issueNumber)` + sends ETH
  *  2. Developer submits a PR, gets merged on GitHub
- *  3. CRE workflow detects the merge, calls `releaseBounty` via KeystoneForwarder
+ *  3. CRE workflow detects the merge, calls `onReport` via KeystoneForwarder
  *  4. Earned ETH is credited to the developer's in-contract balance (not sent immediately)
  *  5. Developer calls `withdraw()` whenever they want — accumulate first, pay gas once
  *
@@ -36,7 +36,7 @@ contract MergeReward {
     /// Accumulated earnings per developer address — withdraw at any time
     mapping(address => uint256) public developerBalances;
 
-    /// Only the CRE KeystoneForwarder may call `releaseBounty`
+    /// Only the CRE KeystoneForwarder may call `onReport` / `releaseBounty`
     address public immutable keystoneForwarder;
 
     /// Workflow name registered in CRE (hashed + truncated to bytes10)
@@ -154,7 +154,6 @@ contract MergeReward {
     /**
      * @notice Developer calls this to mark themselves as the issue claimer.
      *         Only one claimer per bounty (first come, first served).
-     *         In practice your backend can enforce off-chain assignment rules too.
      */
     function claimIssue(string calldata repoId, uint256 issueNumber) external {
         bytes32 id = _bountyId(repoId, issueNumber);
@@ -175,7 +174,7 @@ contract MergeReward {
         Bounty storage b = bounties[id];
         if (b.maintainer == address(0))   revert BountyNotFound();
         if (b.released || b.refunded)     revert BountyAlreadySettled();
-        if (b.claimer != address(0))      revert AlreadyClaimed(); // can't cancel once claimed
+        if (b.claimer != address(0))      revert AlreadyClaimed();
         if (msg.sender != b.maintainer)   revert Unauthorized();
 
         uint256 amt = b.amount;
@@ -209,25 +208,43 @@ contract MergeReward {
         emit BountyRefunded(id, b.maintainer, amt);
     }
 
-    // ─── CRE-Only Release ─────────────────────────────────────────────────────
+    // ─── CRE Receiver Interface ───────────────────────────────────────────────
 
     /**
-     * @notice Release bounty to the developer's in-contract balance.
-     *         ONLY callable by the CRE KeystoneForwarder after verifying the
-     *         GitHub PR was merged.
+     * @notice CRE standard entry point — called by the KeystoneForwarder after DON consensus.
+     *         Decodes (bountyId, developer) from rawReport and releases the bounty.
      *
-     * @dev Instead of sending ETH immediately, earnings are accumulated in
-     *      `developerBalances[developer]`. The developer calls `withdraw()` when
-     *      ready — once, for any accumulated amount — avoiding repeated small
-     *      transfers and high per-transaction fees.
+     * @dev The CRE workflow ABI-encodes (bytes32 bountyId, address developer) as the
+     *      EncodedPayload passed to runtime.GenerateReport(). After DON consensus,
+     *      the KeystoneForwarder calls this function with msg.sender == keystoneForwarder.
+     *
+     * @param rawReport  ABI-encoded (bytes32 bountyId, address developer)
+     */
+    function onReport(bytes calldata /*metadata*/, bytes calldata rawReport) external {
+        if (msg.sender != keystoneForwarder) revert Unauthorized();
+        (bytes32 bountyId, address developer) = abi.decode(rawReport, (bytes32, address));
+        _releaseBounty(bountyId, payable(developer));
+    }
+
+    /**
+     * @notice Legacy direct entry point — also callable by the KeystoneForwarder.
+     *         Prefer onReport for new integrations (standard CRE receiver interface).
      *
      * @param bountyId   keccak256(repoId, issueNumber) — matches what the workflow computed
      * @param developer  Address of the developer who opened the merged PR
      */
     function releaseBounty(bytes32 bountyId, address payable developer) external {
-        // Only the Keystone forwarder may trigger payouts
         if (msg.sender != keystoneForwarder) revert Unauthorized();
+        _releaseBounty(bountyId, developer);
+    }
 
+    // ─── Internal Release ─────────────────────────────────────────────────────
+
+    /**
+     * @dev Core payout logic shared by onReport and releaseBounty.
+     *      Credits the developer's in-contract balance; developer calls withdraw() when ready.
+     */
+    function _releaseBounty(bytes32 bountyId, address payable developer) internal {
         Bounty storage b = bounties[bountyId];
         if (b.maintainer == address(0)) revert BountyNotFound();
         if (b.released || b.refunded)   revert BountyAlreadySettled();
@@ -268,7 +285,6 @@ contract MergeReward {
 
     /**
      * @notice Withdraw all accumulated earnings to a specific recipient address.
-     *         Useful for sending directly to a cold wallet or exchange deposit.
      * @param recipient  Address that will receive the ETH
      */
     function withdrawTo(address payable recipient) external {
@@ -305,7 +321,6 @@ contract MergeReward {
 
     /**
      * @notice Returns the accumulated (not-yet-withdrawn) earnings for a developer.
-     * @param developer  The developer's wallet address
      */
     function getBalance(address developer) external view returns (uint256) {
         return developerBalances[developer];

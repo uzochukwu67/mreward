@@ -1,5 +1,8 @@
 {
   "schedule": "*/1 * * * *",
-  "backendURL": "https://your-backend.example.com",
-  "githubAPIURL": "https://api.github.com"
+  "backendURL": "http://localhost:8080",
+  "githubAPIURL": "https://api.github.com",
+  "mergeRewardAddress": "0x9D247187b1b41F2bC271DF5D126Ecc830228d3B6",
+  "chainName": "ethereum-testnet-sepolia",
+  "gasLimit": 500000
 }

@@ -23,35 +23,35 @@ const (
 )
 
 type Bounty struct {
-	ID               string
-	RepoID           string
-	IssueNumber      int
-	AmountCents      int64
-	Currency         string
-	StripeCheckoutID string
-	Status           BountyStatus
-	CreatedAt        time.Time
+	ID               string       `json:"id"`
+	RepoID           string       `json:"repoId"`
+	IssueNumber      int          `json:"issueNumber"`
+	AmountCents      int64        `json:"amountCents"`
+	Currency         string       `json:"currency"`
+	StripeCheckoutID string       `json:"-"`
+	Status           BountyStatus `json:"status"`
+	CreatedAt        time.Time    `json:"createdAt"`
 
-	CreatorGitHubLogin string
-	ClaimerGitHubLogin string
-	FundTxHash         string // on-chain tx hash from handleFundOnchain
-	MergedPR           *MergedPR
-	AI                 *AIResult
-	Payout             *Payout
+	CreatorGitHubLogin string    `json:"creatorGithubLogin"`
+	ClaimerGitHubLogin string    `json:"claimerGithubLogin"`
+	FundTxHash         string    `json:"fundTxHash,omitempty"`
+	MergedPR           *MergedPR `json:"mergedPr"`
+	AI                 *AIResult `json:"ai,omitempty"`
+	Payout             *Payout   `json:"payout"`
 }
 
 type MergedPR struct {
-	RepoID   string
-	PRNumber int
-	SHA      string
-	Author   string
-	MergedAt time.Time
-	Body     string
+	RepoID   string    `json:"repoId"`
+	PRNumber int       `json:"prNumber"`
+	SHA      string    `json:"sha"`
+	Author   string    `json:"author"`
+	MergedAt time.Time `json:"mergedAt"`
+	Body     string    `json:"body"`
 }
 
 type AIResult struct {
-	Score   int
-	Summary string
+	Score   int    `json:"score"`
+	Summary string `json:"summary"`
 }
 
 type Developer struct {
@@ -64,8 +64,8 @@ type Developer struct {
 }
 
 type Payout struct {
-	StripeTransferID string
-	CreatedAt        time.Time
+	StripeTransferID string    `json:"stripeTransferId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
 }
 
 // Store is satisfied by both Memory and db.Postgres.
@@ -86,6 +86,7 @@ type Store interface {
 	AllDevelopers() []*Developer
 	RecordPayout(bountyID string, p Payout) error
 	PendingPayouts() []*Bounty
+	ListBounties() []*Bounty
 }
 
 // ─── In-memory store ─────────────────────────────────────────────────────────
@@ -263,6 +264,16 @@ func (m *Memory) PendingPayouts() []*Bounty {
 		if b.Status == BountyStatusFunded && b.MergedPR != nil && b.Payout == nil {
 			out = append(out, b)
 		}
+	}
+	return out
+}
+
+func (m *Memory) ListBounties() []*Bounty {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*Bounty, 0, len(m.bounties))
+	for _, b := range m.bounties {
+		out = append(out, b)
 	}
 	return out
 }
