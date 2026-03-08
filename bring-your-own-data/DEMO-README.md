@@ -39,8 +39,8 @@ Open a new Git Bash terminal:
 cd ~/OneDrive/Documents/blockchain/mergereward/bring-your-own-data/contracts
 
 # Set environment variables
-export PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff809
-export FEE_RECIPIENT=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+export PRIVATE_KEY=0xaa
+export FEE_RECIPIENT=0xf39Fd6e.....cffFb92266
 
 # Deploy contract
 forge script scripts/DeployMergeReward.s.sol --rpc-url http://localhost:8545 --broadcast
@@ -72,6 +72,54 @@ The backend is already running! Test these endpoints:
 curl http://localhost:8080/healthz
 # Response: ok
 ```
+
+# Run CRE
+ cre workflow simulate mergereward/. --target staging-settings
+✓ Workflow compiled
+! Secret "BACKEND_TOKEN" uses itself as the env var name — this is fragile and may cause confusion. Consider using a distinct env var name (e.g. "CRE_BACKEND_TOKEN").    
+! Secret "GITHUB_TOKEN" uses itself as the env var name — this is fragile and may cause confusion. Consider using a distinct env var name (e.g. "CRE_GITHUB_TOKEN").      
+2026-03-07T20:43:43Z [SIMULATION] Simulator Initialized
+
+2026-03-07T20:43:43Z [SIMULATION] Running trigger trigger=cron-trigger@1.0.0
+2026-03-07T20:43:44Z [USER LOG] msg="mergereward: cron tick — polling for pending payouts"
+2026-03-07T20:43:44Z [USER LOG] msg="pending payouts response" count=0
+2026-03-07T20:43:44Z [USER LOG] msg="pending events" count=0
+
+✓ Workflow Simulation Result:
+
+2026-03-07T20:43:45Z [SIMULATION] Execution finished signal received
+2026-03-07T20:43:45Z [SIMULATION] Skipping WorkflowEngineV2
+
+╭──────────────────────────────────────────────────────╮
+│ Simulation complete! Ready to deploy your workflow?  │
+│                                                      │
+│ Run cre account access to request deployment access. │
+╰──────────────────────────────────────────────────────╯
+
+PC@DESKTOP-FIOBE46 MINGW64 ~/OneDrive/Documents/blockchain/mergereward/bring-your-own-data/workflow-go (main)
+$ cre workflow simulate mergereward/. --target staging-settings
+✓ Workflow compiled
+! Secret "GITHUB_TOKEN" uses itself as the env var name — this is fragile and may cause confusion. Consider using a distinct env var name (e.g. "CRE_GITHUB_TOKEN").
+! Secret "BACKEND_TOKEN" uses itself as the env var name — this is fragile and may cause confusion. Consider using a distinct env var name (e.g. "CRE_BACKEND_TOKEN").
+2026-03-07T21:07:09Z [SIMULATION] Simulator Initialized
+
+2026-03-07T21:07:09Z [SIMULATION] Running trigger trigger=cron-trigger@1.0.0
+2026-03-07T21:07:09Z [USER LOG] msg="mergereward: cron tick — polling for pending payouts"
+2026-03-07T21:07:09Z [USER LOG] msg="pending payouts response" count=0
+2026-03-07T21:07:09Z [USER LOG] msg="pending events" count=0
+
+✓ Workflow Simulation Result:
+"processed 0/0 events"
+
+2026-03-07T21:07:09Z [SIMULATION] Execution finished signal received
+2026-03-07T21:07:09Z [SIMULATION] Skipping WorkflowEngineV2
+
+╭──────────────────────────────────────────────────────╮
+│ Simulation complete! Ready to deploy your workflow?  │
+│                                                      │
+│ Run cre account access to request deployment access. │
+╰──────────────────────────────────────────────────────╯
+
 
 #### Create a Bounty
 ```bash
