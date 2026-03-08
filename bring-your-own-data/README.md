@@ -336,7 +336,7 @@ anvil --fork-url https://ethereum-sepolia-rpc.publicnode.com --port 8545
 
 # 2. Deploy contract (new terminal)
 cd contracts
-export PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+export PRIVATE_KEY=0xc
 forge script scripts/DeployMergeReward.s.sol --rpc-url http://localhost:8545 --broadcast
 
 # 3. Start backend (new terminal)
